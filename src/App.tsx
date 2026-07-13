@@ -21,6 +21,9 @@ import {
   Grid3X3,
   LayoutGrid,
   Layers3,
+  MessageSquare,
+  Network,
+  Send,
   Zap,
   PlayCircle,
   Plus,
@@ -43,7 +46,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { cellKey, defaultState, functionalFlows, skills as defaultSkills, workFlows } from "./data";
-import type { Agent, AgentStatus, AnchorField, ApiKeyRecord, AppState, ConstraintRule, EvalRun, FailureCluster, FewShotExample, InstructionSegment, KnowledgeDoc, Proposal, ProposalStatus, RoutingRule, RubricCriterion, RuleItem, RuleLibraryItem, Skill, TestCase, ViewName } from "./types";
+import type { Agent, AgentStatus, AnchorField, ApiKeyRecord, AppState, ConstraintRule, EvalRun, FailureCluster, FewShotExample, InstructionSegment, KnowledgeDoc, Proposal, ProposalStatus, RoutingRule, RubricCriterion, RuleItem, RuleLibraryItem, Skill, SkillTool, TestCase, ViewName } from "./types";
 
 const STORAGE_KEY = "dgt-agent-platform-demo";
 
@@ -964,6 +967,7 @@ export default function App() {
   const [state, setState] = useState<AppState>(loadState);
   const [view, setView] = useState<ViewName>("matrix");
   const [selectedAgentId, setSelectedAgentId] = useState("contract-review");
+  const [detailInitialSection, setDetailInitialSection] = useState("detail-overview");
   const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null);
   const [highlightedCell, setHighlightedCell] = useState<string | null>(null);
   const [trainingAgentId, setTrainingAgentId] = useState<string | null>(null);
@@ -1002,8 +1006,9 @@ export default function App() {
     }));
   };
 
-  const openAgent = (agentId: string) => {
+  const openAgent = (agentId: string, sectionId = "detail-overview") => {
     setSelectedAgentId(agentId);
+    setDetailInitialSection(sectionId);
     setSelectedCellKey(null);
     setView("detail");
   };
@@ -1768,6 +1773,7 @@ export default function App() {
           <NavButton icon={<Grid3X3 />} label="矩阵看板A" active={view === "matrix"} onClick={() => setView("matrix")} />
           <NavButton icon={<LayoutGrid />} label="矩阵看板B" active={view === "matrix-b"} onClick={() => { setSelectedCellKey(null); setView("matrix-b"); }} />
           <NavButton icon={<Bot />} label="Agent 管理" active={view === "agents" || view === "detail"} onClick={() => { setSelectedCellKey(null); setView("agents"); }} />
+          <NavButton icon={<MessageSquare />} label="Agent 聊天" active={view === "agent-chat"} onClick={() => { setSelectedCellKey(null); setView("agent-chat"); }} />
           <NavButton icon={<Database />} label="知识库" active={view === "knowledge"} onClick={() => { setSelectedCellKey(null); setView("knowledge"); }} />
           <NavButton icon={<Settings2 />} label="规则库" active={view === "rules"} onClick={() => { setSelectedCellKey(null); setView("rules"); }} />
           <NavButton icon={<Layers3 />} label="Skill 库" active={view === "skills"} onClick={() => { setSelectedCellKey(null); setView("skills"); }} />
@@ -1821,6 +1827,14 @@ export default function App() {
           />
         )}
 
+        {view === "agent-chat" && (
+          <AgentChatPage
+            agents={state.agents}
+            docs={state.docs}
+            onOpenAgentSection={openAgent}
+          />
+        )}
+
         {view === "knowledge" && (
           <KnowledgePage
             docs={state.docs}
@@ -1851,25 +1865,6 @@ export default function App() {
         {view === "skills" && (
           <SkillLibraryPage
             skills={state.skills}
-            onCreateSkill={() => {
-              setState((s) => ({
-                ...s,
-                skills: [
-                  {
-                    id: `skill-${Date.now()}`,
-                    name: "新建 Skill",
-                    version: "v0.1",
-                    description: "填写该 Skill 的用途和适用场景。",
-                    category: "通用",
-                    steps: [],
-                    linkedAgentCount: 0,
-                    updatedAt: nowLabel(),
-                  },
-                  ...s.skills,
-                ],
-              }));
-              notify("Skill 已创建");
-            }}
             onUpdateSkill={(skillId, patch) => {
               setState((s) => ({
                 ...s,
@@ -1879,6 +1874,10 @@ export default function App() {
             onDeleteSkill={(skillId) => {
               setState((s) => ({ ...s, skills: s.skills.filter((sk) => sk.id !== skillId) }));
               notify("Skill 已删除");
+            }}
+            onSaveGeneratedSkill={(skill) => {
+              setState((s) => ({ ...s, skills: [skill, ...s.skills] }));
+              notify("AI 生成的 Skill 与 Tool 草稿已保存");
             }}
           />
         )}
@@ -1920,6 +1919,7 @@ export default function App() {
             onDetachRule={detachRuleFromAgent}
             onPromoteRule={promoteRuleToLibrary}
             skills={state.skills}
+            initialSection={detailInitialSection}
           />
         )}
       </main>
@@ -4126,6 +4126,7 @@ function SkillCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [naturalEditOpen, setNaturalEditOpen] = useState(false);
   const totalFields = skill.steps.reduce((sum, s) => sum + (s.anchor?.fields.length ?? 0), 0);
 
   const categoryColor: Record<string, string> = { 合规: "#7c3aed", 风控: "#dc2626", 运维: "#2563eb", 通用: "#6b7280" };
@@ -4159,6 +4160,18 @@ function SkillCard({
     const step = skill.steps[stepIdx];
     updateStep(stepIdx, { anchor: { ...step.anchor!, fields: step.anchor!.fields.map((f) => f.id === fieldId ? { ...f, ...patch } : f) } });
   };
+
+  const updateListField = (field: "inputRequirements" | "outputRequirements" | "riskWarnings", value: string) => {
+    onUpdate({ [field]: value.split("\n").map((item) => item.trim()).filter(Boolean) });
+  };
+
+  const updateTool = (toolId: string, patch: Partial<SkillTool>) => onUpdate({
+    tools: (skill.tools ?? []).map((tool) => tool.id === toolId ? { ...tool, ...patch } : tool),
+  });
+
+  const addTool = () => onUpdate({ tools: [...(skill.tools ?? []), {
+    id: `tool-${Date.now()}`, name: "新 Tool", type: "builtin", source: "builtin", description: "", inputSchema: "{}", outputSchema: "{}", invokeConfig: "{}", timeoutMs: 5000, requiresApproval: false, enabled: true,
+  }] });
 
   return (
     <div className={`skill-card ${editing ? "skill-card-editing" : ""}`}>
@@ -4196,6 +4209,7 @@ function SkillCard({
             </>
           )}
           <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+            <button className="ghost-button compact skill-ai-edit-button" type="button" onClick={() => setNaturalEditOpen(true)}><Sparkles size={13} />AI 修改</button>
             <button className="ghost-button compact" type="button" onClick={() => setEditing((v) => !v)}>
               {editing ? "完成" : "编辑"}
             </button>
@@ -4207,18 +4221,21 @@ function SkillCard({
           <span>·</span>
           <span>{totalFields} 输出字段</span>
           <span>·</span>
+          <span>{skill.tools?.length ?? 0} Tools</span>
+          <span>·</span>
           <span>已关联 {skill.linkedAgentCount} 个 Agent</span>
           <span>·</span>
           <span>更新于 {skill.updatedAt}</span>
         </div>
         {editing ? (
-          <textarea
-            className="skill-edit-desc"
-            value={skill.description}
-            rows={2}
-            onChange={(e) => onUpdate({ description: e.target.value })}
-            placeholder="Skill 用途和适用场景"
-          />
+          <div className="skill-aligned-editor">
+            <label>能力说明<textarea className="skill-edit-desc" value={skill.description} rows={2} onChange={(e) => onUpdate({ description: e.target.value })} /></label>
+            <div className="skill-editor-grid"><label>适用场景<textarea rows={2} value={skill.suitableFor ?? ""} onChange={(e) => onUpdate({ suitableFor: e.target.value })} /></label><label>不适用场景<textarea rows={2} value={skill.notSuitableFor ?? ""} onChange={(e) => onUpdate({ notSuitableFor: e.target.value })} /></label></div>
+            <div className="skill-editor-grid"><label>输入要求（每行一条）<textarea rows={3} value={(skill.inputRequirements ?? []).join("\n")} onChange={(e) => updateListField("inputRequirements", e.target.value)} /></label><label>输出要求（每行一条）<textarea rows={3} value={(skill.outputRequirements ?? []).join("\n")} onChange={(e) => updateListField("outputRequirements", e.target.value)} /></label></div>
+            <div className="skill-editor-grid"><label>风险提示（每行一条）<textarea rows={3} value={(skill.riskWarnings ?? []).join("\n")} onChange={(e) => updateListField("riskWarnings", e.target.value)} /></label><label>默认人工审核<select value={skill.requiresApproval ? "yes" : "no"} onChange={(e) => onUpdate({ requiresApproval: e.target.value === "yes" })}><option value="yes">需要</option><option value="no">不需要</option></select></label></div>
+            <div className="skill-tool-editor"><div className="skill-editor-section-head"><strong>Tool 配置</strong><button className="ghost-button compact" type="button" onClick={addTool}><Plus size={12} />添加 Tool</button></div>{(skill.tools ?? []).map((tool) => <article key={tool.id}><div className="skill-tool-editor-row"><input value={tool.name} onChange={(e) => updateTool(tool.id, { name: e.target.value })} /><select value={tool.type} onChange={(e) => updateTool(tool.id, { type: e.target.value as SkillTool["type"], source: e.target.value as SkillTool["source"] })}>{["builtin", "formula", "cli", "mcp", "http"].map((type) => <option key={type}>{type}</option>)}</select><input type="number" value={tool.timeoutMs} onChange={(e) => updateTool(tool.id, { timeoutMs: Number(e.target.value) })} /><label><input type="checkbox" checked={tool.enabled} onChange={(e) => updateTool(tool.id, { enabled: e.target.checked })} />启用</label><label><input type="checkbox" checked={tool.requiresApproval} onChange={(e) => updateTool(tool.id, { requiresApproval: e.target.checked })} />需审核</label><button className="ghost-button compact danger-button" type="button" onClick={() => onUpdate({ tools: (skill.tools ?? []).filter((item) => item.id !== tool.id) })}><X size={12} /></button></div><textarea rows={2} value={tool.description} onChange={(e) => updateTool(tool.id, { description: e.target.value })} placeholder="Tool 能力说明" /><div className="skill-tool-schema-row"><textarea rows={2} value={tool.inputSchema} onChange={(e) => updateTool(tool.id, { inputSchema: e.target.value })} placeholder="Input Schema" /><textarea rows={2} value={tool.outputSchema} onChange={(e) => updateTool(tool.id, { outputSchema: e.target.value })} placeholder="Output Schema" /><textarea rows={2} value={tool.invokeConfig} onChange={(e) => updateTool(tool.id, { invokeConfig: e.target.value })} placeholder="调用配置" /></div></article>)}</div>
+            <div className="skill-test-editor"><div className="skill-editor-section-head"><strong>测试用例</strong><button className="ghost-button compact" type="button" onClick={() => onUpdate({ testCases: [...(skill.testCases ?? []), { input: "", expected: "" }] })}><Plus size={12} />添加用例</button></div>{(skill.testCases ?? []).map((testCase, index) => <div key={index}><textarea rows={2} value={testCase.input} onChange={(e) => onUpdate({ testCases: (skill.testCases ?? []).map((item, i) => i === index ? { ...item, input: e.target.value } : item) })} placeholder="测试输入" /><textarea rows={2} value={testCase.expected} onChange={(e) => onUpdate({ testCases: (skill.testCases ?? []).map((item, i) => i === index ? { ...item, expected: e.target.value } : item) })} placeholder="期望输出" /><button className="ghost-button compact danger-button" type="button" onClick={() => onUpdate({ testCases: (skill.testCases ?? []).filter((_, i) => i !== index) })}><X size={12} /></button></div>)}</div>
+          </div>
         ) : (
           <p className="skill-card-desc">{skill.description}</p>
         )}
@@ -4235,6 +4252,7 @@ function SkillCard({
       </div>
       {expanded && (
         <div className="skill-steps-list">
+          {(skill.tools?.length ?? 0) > 0 && <div className="saved-skill-tools"><div className="saved-skill-tools-head"><Zap size={15} /><strong>可用 Tools</strong><span>{skill.tools?.filter((tool) => tool.enabled).length}/{skill.tools?.length} 启用</span></div>{skill.tools?.map((tool) => <article key={tool.id}><div><b>{tool.name}</b><span>{tool.source} · {tool.type}</span></div><p>{tool.description}</p><small>{tool.requiresApproval ? "需人工审核" : "低风险可直接启用"} · 超时 {tool.timeoutMs}ms</small></article>)}</div>}
           {skill.steps.map((step, i) => (
             <div key={i} className="skill-step-row">
               <div className="skill-step-index">{i + 1}</div>
@@ -4332,22 +4350,49 @@ function SkillCard({
           ))}
         </div>
       )}
+      {naturalEditOpen && <NaturalLanguageSkillEditModal skill={skill} onClose={() => setNaturalEditOpen(false)} onApply={(draft) => { onUpdate({ ...draft, id: skill.id, linkedAgentCount: skill.linkedAgentCount, updatedAt: nowLabel() }); setNaturalEditOpen(false); setExpanded(true); }} />}
     </div>
   );
 }
 
+function NaturalLanguageSkillEditModal({ skill, onClose, onApply }: { skill: Skill; onClose: () => void; onApply: (skill: Skill) => void }) {
+  const [request, setRequest] = useState("");
+  const [draft, setDraft] = useState<Skill | null>(null);
+  const [changes, setChanges] = useState<string[]>([]);
+  const generateModification = () => {
+    const text = request.trim();
+    if (!text) return;
+    const next: Skill = { ...skill, steps: skill.steps.map((step) => ({ ...step, anchor: step.anchor ? { ...step.anchor, fields: step.anchor.fields.map((field) => ({ ...field })) } : undefined })), tools: (skill.tools ?? []).map((tool) => ({ ...tool })) };
+    const nextChanges: string[] = [];
+    if (/风险|审核|复核/.test(text)) { next.requiresApproval = true; next.riskWarnings = [...(next.riskWarnings ?? []), text]; nextChanges.push("新增风险提示并开启人工审核"); }
+    if (/输入/.test(text)) { next.inputRequirements = [...(next.inputRequirements ?? []), text]; nextChanges.push("补充输入要求"); }
+    if (/输出/.test(text)) { next.outputRequirements = [...(next.outputRequirements ?? []), text]; nextChanges.push("补充输出要求"); }
+    if (/场景|适用/.test(text)) { next.suitableFor = [next.suitableFor, text].filter(Boolean).join("；"); nextChanges.push("扩展适用场景"); }
+    if (/步骤|流程/.test(text)) { next.steps = [...next.steps, { title: "自然语言新增步骤", description: text, anchor: { strict: true, fields: [] } }]; nextChanges.push("新增工作流步骤"); }
+    if (/tool|工具|接口/i.test(text)) { next.tools = [...(next.tools ?? []), { id: `tool-ai-${Date.now()}`, name: "AI 推荐 Tool", type: "http", source: "http", description: text, inputSchema: "{}", outputSchema: "{}", invokeConfig: "{}", timeoutMs: 5000, requiresApproval: true, enabled: true }]; nextChanges.push("新增待审核 Tool 配置"); }
+    if (!nextChanges.length) { next.description = `${next.description}\n补充要求：${text}`; nextChanges.push("补充能力说明"); }
+    const versionParts = next.version.replace(/^v/, "").split(".");
+    next.version = `v${versionParts[0] || "1"}.${Number(versionParts[1] || 0) + 1}`;
+    nextChanges.push(`版本更新为 ${next.version}`);
+    setDraft(next);
+    setChanges(nextChanges);
+  };
+  return <div className="skill-natural-edit-backdrop" role="dialog" aria-modal="true"><div className="skill-natural-edit-shell"><header><div><div className="eyebrow">NATURAL LANGUAGE SKILL EDIT</div><h2>自然语言修改 Skill</h2><p>{skill.name} · {skill.version}</p></div><button className="icon-button" type="button" onClick={onClose}><X size={18} /></button></header><div className="skill-natural-edit-body"><section><div className="generator-column-title"><MessageSquare size={16} />修改要求</div><textarea rows={10} value={request} onChange={(e) => setRequest(e.target.value)} placeholder="例如：增加高风险结果必须人工复核的规则，并新增一个调用合规检查接口的步骤…" /><button className="primary-button" type="button" onClick={generateModification} disabled={!request.trim()}><Sparkles size={15} />生成修改提案</button><div className="natural-edit-examples"><strong>可以这样描述</strong><button type="button" onClick={() => setRequest("增加高风险结果必须人工复核的风险提示")}>增加风险和审核要求</button><button type="button" onClick={() => setRequest("新增调用外部合规接口的 Tool 和执行步骤")}>新增 Tool 与步骤</button></div></section><section><div className="generator-column-title"><GitCompare size={16} />修改预览</div>{draft ? <><div className="natural-change-list">{changes.map((change) => <span key={change}><CheckCircle2 size={14} />{change}</span>)}</div><div className="natural-draft-preview"><label>名称<input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label><label>能力说明<textarea rows={4} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></label><div><strong>{draft.steps.length}</strong><span>步骤</span><strong>{draft.tools?.length ?? 0}</strong><span>Tools</span><strong>{draft.riskWarnings?.length ?? 0}</strong><span>风险提示</span></div>{changes.map((change) => <p key={change}>{change}</p>)}</div></> : <div className="natural-edit-empty">输入自然语言要求后生成可审查的修改提案。生成结果不会自动覆盖当前 Skill。</div>}</section></div><footer><span>所有自然语言修改均需确认后才会应用。</span><div><button className="ghost-button" type="button" onClick={onClose}>取消</button><button className="primary-button" type="button" disabled={!draft} onClick={() => draft && onApply(draft)}><Save size={15} />确认应用</button></div></footer></div></div>;
+}
+
 function SkillLibraryPage({
   skills,
-  onCreateSkill,
   onUpdateSkill,
   onDeleteSkill,
+  onSaveGeneratedSkill,
 }: {
   skills: import("./types").Skill[];
-  onCreateSkill: () => void;
   onUpdateSkill: (skillId: string, patch: Partial<import("./types").Skill>) => void;
   onDeleteSkill: (skillId: string) => void;
+  onSaveGeneratedSkill: (skill: Skill) => void;
 }) {
   const [filter, setFilter] = useState("");
+  const [generatorOpen, setGeneratorOpen] = useState(false);
   const filtered = skills.filter(
     (s) =>
       filter === "" ||
@@ -4366,10 +4411,9 @@ function SkillLibraryPage({
           title="Skill 库"
           description="可复用的标准化步骤包，每个 Skill 含 SOP 步骤 + 输出锚点定义，可一键导入任意 Agent 工作流。"
           actions={
-            <button className="primary-button" type="button" onClick={onCreateSkill}>
-              <Plus size={15} />
-              新建 Skill
-            </button>
+            <div className="skill-header-actions">
+              <button className="primary-button" type="button" onClick={() => setGeneratorOpen(true)}><Sparkles size={15} />AI 生成 Skill</button>
+            </div>
           }
         />
       </div>
@@ -4421,8 +4465,87 @@ function SkillLibraryPage({
           ))}
         </div>
       )}
+      {generatorOpen && <SkillGeneratorModal onClose={() => setGeneratorOpen(false)} onSave={(skill) => { onSaveGeneratedSkill(skill); setGeneratorOpen(false); }} />}
     </section>
   );
+}
+
+type SkillGenerationPhase = "collecting_requirement" | "needs_clarification" | "awaiting_tool_review" | "validating" | "awaiting_final_review";
+
+function SkillGeneratorModal({ onClose, onSave }: { onClose: () => void; onSave: (skill: Skill) => void }) {
+  const [phase, setPhase] = useState<SkillGenerationPhase>("collecting_requirement");
+  const [prompt, setPrompt] = useState("我想做一个资金测算 Skill，输入融资金额、年利率、期限，自动计算每期还款金额、总利息，并输出风险提示。");
+  const [answer, setAnswer] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    { id: "skill-ai-1", role: "assistant", content: "请描述希望生成的 Skill。包括用途、输入、输出和需要遵守的业务风险规则。" },
+  ]);
+  const [selectedToolIds, setSelectedToolIds] = useState<string[]>(["tool-formula", "tool-knowledge"]);
+  const [testResult, setTestResult] = useState<string | null>(null);
+  const [skillDraft, setSkillDraft] = useState<Skill>({
+    id: `skill-ai-${Date.now()}`,
+    name: "资金测算 Skill",
+    version: "v0.1",
+    category: "资金",
+    description: "根据融资金额、年利率和期限计算还款计划、总利息并输出风险提示。",
+    suitableFor: "融资方案初步测算、还款计划比较和业务人员风险提示。",
+    notSuitableFor: "正式授信审批、会计确认或替代专业财务意见。",
+    inputRequirements: ["融资金额", "年利率", "期限（月）", "还款方式"],
+    outputRequirements: ["每期还款金额", "总利息", "还款计划", "风险提示"],
+    riskWarnings: ["金额或利率异常时必须人工复核", "计算结果仅用于方案测算"],
+    requiresApproval: true,
+    linkedAgentCount: 0,
+    updatedAt: nowLabel(),
+    steps: [
+      { title: "校验测算输入", description: "检查融资金额、利率、期限和还款方式是否完整且在合理范围。", anchor: { strict: true, fields: [{ id: "gen-f1", key: "input_valid", type: "bool", required: true, description: "输入是否合法" }] } },
+      { title: "计算还款计划", description: "调用公式工具计算每期还款金额、总利息和明细计划。", anchor: { strict: true, fields: [{ id: "gen-f2", key: "monthly_payment", type: "number", required: true, description: "每期还款金额" }, { id: "gen-f3", key: "total_interest", type: "number", required: true, description: "总利息" }] } },
+      { title: "生成风险提示", description: "结合知识库规则识别高利率、短期限或偿付压力风险。", anchor: { strict: true, fields: [{ id: "gen-f4", key: "risk_level", type: "enum", options: ["低", "中", "高"], required: true, description: "风险等级" }, { id: "gen-f5", key: "requires_human_review", type: "bool", required: true, description: "是否人工复核" }] } },
+    ],
+    tools: [],
+    testCases: [{ input: "融资金额 100 万，年利率 6%，期限 12 个月，等额本息", expected: "输出月供、总利息、12 期计划与风险提示" }],
+  });
+  const toolCandidates: SkillTool[] = [
+    { id: "tool-formula", name: "repayment_calculator", type: "formula", source: "builtin", description: "计算等额本息与等额本金还款计划。", inputSchema: '{"principal":"number","annualRate":"number","months":"integer","method":"string"}', outputSchema: '{"monthlyPayment":"number","totalInterest":"number","schedule":"array"}', invokeConfig: '{"engine":"safe_formula","formula":"PMT"}', timeoutMs: 3000, requiresApproval: false, enabled: true, required: true, reason: "需要精确计算每期还款金额与总利息", usedInStep: "计算还款计划", riskLevel: "low", inputMapping: "principal ← 融资金额；annualRate ← 年利率；months ← 期限" },
+    { id: "tool-knowledge", name: "knowledge_search", type: "builtin", source: "builtin", description: "检索资金测算口径与风险提示规则。", inputSchema: '{"query":"string","topK":"integer"}', outputSchema: '{"documents":"array","citations":"array"}', invokeConfig: '{"collection":"finance-rules","topK":5}', timeoutMs: 5000, requiresApproval: false, enabled: true, required: false, reason: "为风险提示补充可追溯的业务依据", usedInStep: "生成风险提示", riskLevel: "low", inputMapping: "query ← 测算结果与风险特征" },
+    { id: "tool-mcp", name: "credit_limit_query", type: "mcp", source: "mcp", description: "从已登记的 Finance MCP 查询客户授信额度。", inputSchema: '{"customerId":"string"}', outputSchema: '{"creditLimit":"number","available":"number"}', invokeConfig: '{"serverId":"finance-mcp","toolName":"credit_limit_query"}', timeoutMs: 10000, requiresApproval: true, enabled: false, required: false, reason: "可选：对比融资金额与可用授信额度", usedInStep: "校验测算输入", riskLevel: "medium", inputMapping: "customerId ← 客户编号" },
+    { id: "tool-cli", name: "spreadsheet_export", type: "cli", source: "cli", description: "通过已注册模板导出还款计划 Excel。", inputSchema: '{"schedule":"array","fileName":"string"}', outputSchema: '{"fileUrl":"string"}', invokeConfig: '{"registryId":"cli-spreadsheet-export"}', timeoutMs: 30000, requiresApproval: true, enabled: false, required: false, reason: "可选：将测算明细导出为可下载表格", usedInStep: "计算还款计划", riskLevel: "medium", inputMapping: "schedule ← 公式工具输出" },
+  ];
+  const selectedTools = toolCandidates.filter((tool) => selectedToolIds.includes(tool.id));
+  const phaseOrder: SkillGenerationPhase[] = ["collecting_requirement", "needs_clarification", "awaiting_tool_review", "validating", "awaiting_final_review"];
+  const phaseLabels = ["需求", "补问", "Skill 草稿", "Tool 审核", "最终确认"];
+
+  const analyze = () => {
+    if (!prompt.trim()) return;
+    setMessages((items) => [...items, { id: `user-${Date.now()}`, role: "user", content: prompt }, { id: `ai-${Date.now()}`, role: "assistant", content: "需求主体清晰。还需要确认支持的还款方式，这会影响公式 Tool 的参数与测试范围。" }]);
+    setPhase("needs_clarification");
+  };
+  const clarify = (value = answer || "等额本息和等额本金都支持") => {
+    setAnswer(value);
+    setMessages((items) => [...items, { id: `user-${Date.now()}`, role: "user", content: value }, { id: `ai-${Date.now()}`, role: "assistant", content: "信息已补齐。我已生成 Skill 初稿，并从内置、CLI 与 MCP 候选池推荐了 4 个 Tool，请审核勾选。" }]);
+    setPhase("awaiting_tool_review");
+  };
+  const validate = () => {
+    setPhase("validating");
+    window.setTimeout(() => { setSkillDraft((item) => ({ ...item, tools: selectedTools })); setPhase("awaiting_final_review"); }, 650);
+  };
+  const testFormula = () => {
+    setTestResult("测试通过：月供 86,066.43 元 · 总利息 32,797.16 元 · 生成 12 期计划");
+  };
+
+  return <div className="skill-generator-backdrop" role="dialog" aria-modal="true">
+    <div className="skill-generator-shell">
+      <header><div><div className="eyebrow">AI SKILL BUILDER</div><h2>自然语言生成 Skill + Tool</h2></div><div className="generation-steps">{phaseLabels.map((label, index) => <span className={index <= phaseOrder.indexOf(phase) ? "active" : ""} key={label}>{index + 1}<small>{label}</small></span>)}</div><button className="icon-button" type="button" onClick={onClose}><X size={18} /></button></header>
+      <div className="skill-generator-columns">
+        <section className="generator-chat-column"><div className="generator-column-title"><MessageSquare size={16} />需求对话</div><div className="generator-messages">{messages.map((message) => <div className={`generator-message ${message.role}`} key={message.id}><b>{message.role === "user" ? "你" : "AI"}</b><p>{message.content}</p></div>)}</div><div className="generator-input"><textarea rows={5} value={phase === "needs_clarification" ? answer : prompt} onChange={(event) => phase === "needs_clarification" ? setAnswer(event.target.value) : setPrompt(event.target.value)} placeholder="描述 Skill 的用途、输入、输出和业务规则…" />{phase === "needs_clarification" && <button className="ai-recommend-answer" type="button" onClick={() => clarify("等额本息和等额本金都支持")}>采用 AI 推荐：两种方式都支持</button>}<button className="primary-button" type="button" onClick={phase === "collecting_requirement" ? analyze : () => clarify()} disabled={phase !== "collecting_requirement" && phase !== "needs_clarification"}><Sparkles size={15} />{phase === "collecting_requirement" ? "分析需求" : phase === "needs_clarification" ? "提交补充" : "需求已完成"}</button></div></section>
+        <section className="generator-draft-column"><div className="generator-column-title"><FileText size={16} />Skill 初稿 <span>{skillDraft.version}</span></div><div className="draft-form"><label>Skill 名称<input value={skillDraft.name} onChange={(event) => setSkillDraft((item) => ({ ...item, name: event.target.value }))} /></label><div className="draft-form-row"><label>分类<input value={skillDraft.category} onChange={(event) => setSkillDraft((item) => ({ ...item, category: event.target.value }))} /></label><label>需人工审核<select value={skillDraft.requiresApproval ? "yes" : "no"} onChange={(event) => setSkillDraft((item) => ({ ...item, requiresApproval: event.target.value === "yes" }))}><option value="yes">是</option><option value="no">否</option></select></label></div><label>能力说明<textarea rows={3} value={skillDraft.description} onChange={(event) => setSkillDraft((item) => ({ ...item, description: event.target.value }))} /></label><DraftList title="适用场景" items={[skillDraft.suitableFor ?? ""]} /><DraftList title="输入要求" items={skillDraft.inputRequirements ?? []} /><DraftList title="输出要求" items={skillDraft.outputRequirements ?? []} /><DraftList title="风险提示" items={skillDraft.riskWarnings ?? []} /><div className="generated-step-list"><strong>执行步骤</strong>{skillDraft.steps.map((step, index) => <article key={step.title}><span>{index + 1}</span><div><b>{step.title}</b><p>{step.description}</p><small>{step.anchor?.fields.length ?? 0} 个输出字段</small></div></article>)}</div></div></section>
+        <section className="generator-tool-column"><div className="generator-column-title"><Zap size={16} />Tool 推荐与测试 <span>{selectedTools.length}/{toolCandidates.length}</span></div><div className="tool-review-list">{toolCandidates.map((tool) => <article className={selectedToolIds.includes(tool.id) ? "selected" : ""} key={tool.id}><div className="tool-review-head"><input type="checkbox" checked={selectedToolIds.includes(tool.id)} disabled={tool.required} onChange={() => setSelectedToolIds((items) => items.includes(tool.id) ? items.filter((id) => id !== tool.id) : [...items, tool.id])} /><div><b>{tool.name}</b><span>{tool.source} · {tool.type}</span></div><em className={`risk-${tool.riskLevel}`}>{tool.riskLevel}</em></div><p>{tool.description}</p><dl><dt>推荐理由</dt><dd>{tool.reason}</dd><dt>用于步骤</dt><dd>{tool.usedInStep}</dd><dt>输入映射</dt><dd>{tool.inputMapping}</dd></dl><details><summary>查看 Schema 与调用配置</summary><code>Input {tool.inputSchema}</code><code>Output {tool.outputSchema}</code><code>Invoke {tool.invokeConfig}</code></details>{tool.id === "tool-formula" && <button className="ghost-button compact" type="button" onClick={testFormula}><PlayCircle size={13} />测试 Tool</button>}</article>)}</div>{testResult && <div className="tool-test-result"><CheckCircle2 size={15} />{testResult}</div>}<div className="generator-validation"><strong>安全校验</strong><span><CheckCircle2 size={13} />Schema 格式合法</span><span><CheckCircle2 size={13} />无重复 Tool 名称</span><span><CheckCircle2 size={13} />CLI/MCP 默认需审核</span></div></section>
+      </div>
+      <footer><span>{phase === "validating" ? "正在校验 Skill、Tool Schema 与安全边界…" : phase === "awaiting_final_review" ? "校验通过，可以保存 Skill + Tool 草稿。" : "所有 AI 推断与 Tool 推荐均需用户最终确认。"}</span><div><button className="ghost-button" type="button" onClick={() => { setPhase("collecting_requirement"); setTestResult(null); }}>重新生成</button>{phase === "awaiting_tool_review" && <button className="primary-button" type="button" onClick={validate}>确认 Tool 并校验</button>}{phase === "awaiting_final_review" && <button className="primary-button" type="button" onClick={() => onSave({ ...skillDraft, tools: selectedTools, updatedAt: nowLabel() })}><Save size={15} />保存 Skill + Tool</button>}</div></footer>
+    </div>
+  </div>;
+}
+
+function DraftList({ title, items }: { title: string; items: string[] }) {
+  return <div className="draft-list"><strong>{title}</strong>{items.map((item, index) => <span key={`${title}-${index}`}><CheckCircle2 size={12} />{item}</span>)}</div>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4818,6 +4941,147 @@ function SchemaTagEditor({ label, tags, onChange }: { label: string; tags: strin
   );
 }
 
+type ChatMessage = { id: string; role: "user" | "assistant"; content: string };
+type ChatSession = { id: string; title: string; mode: "host" | "single"; agentId?: string; updatedAt: string; messages: ChatMessage[] };
+
+function AgentChatPage({
+  agents,
+  docs,
+  onOpenAgentSection,
+}: {
+  agents: Agent[];
+  docs: KnowledgeDoc[];
+  onOpenAgentSection: (agentId: string, sectionId?: string) => void;
+}) {
+  const [mode, setMode] = useState<"host" | "single">("host");
+  const [selectedAgentId, setSelectedAgentId] = useState(agents[0]?.id ?? "");
+  const [input, setInput] = useState("");
+  const [running, setRunning] = useState(false);
+  const [sessions, setSessions] = useState<ChatSession[]>([
+    { id: "host-session-1", title: "合同风险联合审查", mode: "host", updatedAt: "刚刚", messages: [{ id: "host-welcome", role: "assistant", content: "你好，我是 Host Agent。告诉我你要完成的业务任务，我会选择合适的 Agent 协同处理，并公开完整调用过程。" }] },
+    { id: "host-session-2", title: "披露材料完整性检查", mode: "host", updatedAt: "昨天", messages: [{ id: "host-history", role: "assistant", content: "该会话用于协调披露检查与合规 Agent，继续输入材料即可重新运行。" }] },
+    { id: "single-session-1", title: "合同审查 Agent 测试", mode: "single", agentId: agents[0]?.id, updatedAt: "刚刚", messages: [{ id: "single-welcome", role: "assistant", content: "选择一个 Agent 后即可使用当前配置进行对话测试。右侧会同步展示完整配置。" }] },
+    { id: "single-session-2", title: "工单分诊边界测试", mode: "single", agentId: agents[1]?.id ?? agents[0]?.id, updatedAt: "2 天前", messages: [{ id: "single-history", role: "assistant", content: "该 Session 保留了工单分诊 Agent 的测试上下文。" }] },
+  ]);
+  const [activeSessionId, setActiveSessionId] = useState("host-session-1");
+  const [hostRun, setHostRun] = useState<Array<{ agent: Agent; status: "waiting" | "running" | "done"; detail: string }>>([]);
+  const activeSession = sessions.find((session) => session.id === activeSessionId) ?? sessions[0];
+  const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) ?? agents[0];
+  const messages = activeSession?.messages ?? [];
+  const visibleSessions = sessions.filter((session) => session.mode === mode);
+  const updateSessionMessages = (sessionId: string, updater: (items: ChatMessage[]) => ChatMessage[]) => {
+    setSessions((items) => items.map((session) => session.id === sessionId ? { ...session, messages: updater(session.messages), updatedAt: "刚刚" } : session));
+  };
+  const switchMode = (nextMode: "host" | "single") => {
+    setMode(nextMode);
+    const nextSession = sessions.find((session) => session.mode === nextMode);
+    if (nextSession) {
+      setActiveSessionId(nextSession.id);
+      if (nextSession.agentId) setSelectedAgentId(nextSession.agentId);
+    }
+    setHostRun([]);
+  };
+  const createSession = () => {
+    const id = `${mode}-session-${Date.now()}`;
+    const session: ChatSession = {
+      id,
+      mode,
+      agentId: mode === "single" ? selectedAgentId : undefined,
+      title: mode === "host" ? "新建 Host 任务" : `测试 ${selectedAgent?.name ?? "Agent"}`,
+      updatedAt: "刚刚",
+      messages: [{ id: `welcome-${id}`, role: "assistant", content: mode === "host" ? "新的 Host Session 已创建，请描述需要协同处理的任务。" : "新的单 Agent 测试 Session 已创建，可以开始测试当前配置。" }],
+    };
+    setSessions((items) => [session, ...items]);
+    setActiveSessionId(id);
+    setHostRun([]);
+  };
+
+  const sendMessage = () => {
+    const text = input.trim();
+    if (!text || running || !selectedAgent) return;
+    const userMessage: ChatMessage = { id: `user-${Date.now()}`, role: "user", content: text };
+    const targetSessionId = activeSessionId;
+    setInput("");
+    setRunning(true);
+    if (mode === "host") {
+      updateSessionMessages(targetSessionId, (items) => [...items, userMessage]);
+      const candidates = agents.filter((agent) => agent.status !== "draft").slice(0, 3);
+      const routed = candidates.length ? candidates : agents.slice(0, 3);
+      setHostRun(routed.map((agent, index) => ({ agent, status: index === 0 ? "running" : "waiting", detail: index === 0 ? "正在分析任务输入" : "等待上游结果" })));
+      routed.forEach((agent, index) => window.setTimeout(() => {
+        setHostRun((items) => items.map((item, itemIndex) => itemIndex < index ? item : itemIndex === index
+          ? { ...item, status: "done", detail: `完成 ${agent.workflow.filter((step) => step.enabled).length} 步工作流` }
+          : itemIndex === index + 1 ? { ...item, status: "running", detail: "已接收上游上下文，正在执行" } : item));
+        if (index === routed.length - 1) {
+          updateSessionMessages(targetSessionId, (items) => [...items, { id: `host-${Date.now()}`, role: "assistant", content: `任务已由 ${routed.map((item) => item.name).join("、")} 协同完成。已汇总业务结论、规则依据与需要人工确认的风险项。` }]);
+          setRunning(false);
+        }
+      }, 700 * (index + 1)));
+    } else {
+      updateSessionMessages(targetSessionId, (items) => [...items, userMessage]);
+      window.setTimeout(() => {
+        updateSessionMessages(targetSessionId, (items) => [...items, { id: `single-${Date.now()}`, role: "assistant", content: `${selectedAgent.name} 已根据当前白盒指令、${selectedAgent.workflow.filter((step) => step.enabled).length} 个工作流步骤、${selectedAgent.knowledgeIds.length} 份知识与 ${selectedAgent.rules.filter((rule) => rule.enabled).length} 条规则完成回答。` }]);
+        setRunning(false);
+      }, 900);
+    }
+  };
+
+  const linkedDocs = selectedAgent ? docs.filter((doc) => selectedAgent.knowledgeIds.includes(doc.id)) : [];
+
+  return (
+    <section className="page agent-chat-page">
+      <div className="chat-page-header">
+        <div><div className="eyebrow">AGENT CONVERSATION</div><h1>Agent 聊天</h1><p>通过自然语言调用 Host 编排能力，或测试单个 Agent 的当前配置。</p></div>
+        <div className="chat-mode-tabs" role="tablist">
+          <button className={mode === "host" ? "active" : ""} type="button" onClick={() => switchMode("host")}><Network size={17} />Host Agent</button>
+          <button className={mode === "single" ? "active" : ""} type="button" onClick={() => switchMode("single")}><Bot size={17} />测试单个 Agent</button>
+        </div>
+      </div>
+
+      <div className={`chat-workspace ${mode}`}>
+        <aside className="chat-session-panel">
+          <button className="new-session-button" type="button" onClick={createSession}><Plus size={16} />新建 Session</button>
+          <div className="session-list-label">最近会话</div>
+          <div className="session-list">{visibleSessions.map((session) => <button type="button" className={`session-item ${activeSessionId === session.id ? "active" : ""}`} key={session.id} onClick={() => { setActiveSessionId(session.id); if (session.agentId) setSelectedAgentId(session.agentId); setHostRun([]); }}><MessageSquare size={15} /><span><strong>{session.title}</strong><small>{session.messages.length} 条消息 · {session.updatedAt}</small></span></button>)}</div>
+        </aside>
+        <section className="chat-conversation panel">
+          <div className="chat-conversation-head">
+            <div className="chat-avatar">{mode === "host" ? "H" : "A"}</div>
+            <div><strong>{mode === "host" ? "Host Agent" : selectedAgent?.name}</strong><small>{mode === "host" ? "自动理解任务、路由并编排多个 Agent" : "使用当前草稿配置进行单 Agent 测试"}</small></div>
+            {mode === "single" && <select value={selectedAgentId} onChange={(event) => { const agentId = event.target.value; setSelectedAgentId(agentId); setSessions((items) => items.map((session) => session.id === activeSessionId ? { ...session, agentId } : session)); }}>{agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select>}
+          </div>
+          <div className="chat-message-list">
+            {messages.map((message) => <div className={`chat-message ${message.role}`} key={message.id}><span>{message.role === "user" ? "你" : mode === "host" ? "H" : "A"}</span><p>{message.content}</p></div>)}
+            {running && <div className="chat-typing"><i /><i /><i />正在处理任务</div>}
+          </div>
+          <div className="chat-composer">
+            <textarea rows={3} value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendMessage(); } }} placeholder={mode === "host" ? "描述你要完成的业务任务，Host 会自动选择 Agent…" : `向 ${selectedAgent?.name ?? "Agent"} 发送测试内容…`} />
+            <button className="primary-button" type="button" onClick={sendMessage} disabled={!input.trim() || running}><Send size={16} />发送</button>
+          </div>
+        </section>
+
+        {mode === "host" ? (
+          <aside className="host-run-panel panel">
+            <div className="section-title"><Activity size={16} />Agent 调用与运行过程</div>
+            <p className="section-hint">展示 Host 的任务拆解、路由选择和上下游调用状态。</p>
+            {!hostRun.length ? <div className="chat-side-empty"><Network size={28} /><strong>等待任务</strong><span>发送消息后将显示参与协作的 Agent 与执行顺序。</span></div> : <div className="host-run-list">{hostRun.map((item, index) => <div className={`host-run-item ${item.status}`} key={item.agent.id}><div className="run-order">{index + 1}</div><div><strong>{item.agent.name}</strong><span>{item.detail}</span><small>{item.status === "done" ? "已完成" : item.status === "running" ? "运行中" : "等待中"}</small></div></div>)}</div>}
+          </aside>
+        ) : (
+          <aside className="agent-preview-panel">
+            <div className="preview-panel-head"><div><strong>当前配置预览</strong><span>{selectedAgent?.version}</span></div><small>点击卡片进入 Agent 管理对应板块</small></div>
+            {selectedAgent && <div className="agent-preview-details">
+              <section className="agent-preview-section"><button type="button" onClick={() => onOpenAgentSection(selectedAgent.id, "detail-prompt")}><span><strong>白盒配置</strong><small>{selectedAgent.instructionSegments?.length ?? 0} 个指令段 · {selectedAgent.fewShots?.length ?? 0} 个示范</small></span><ArrowRight size={15} /></button><div className="preview-content-list">{(selectedAgent.instructionSegments ?? []).length ? (selectedAgent.instructionSegments ?? []).map((item) => <article key={item.id}><b>{item.label}</b><p>{item.content}</p></article>) : <article><p>{selectedAgent.prompt}</p></article>}{(selectedAgent.fewShots ?? []).map((item) => <article key={item.id}><b>Few-shot 输入</b><p>{item.input}</p><b>期望输出</b><p>{item.output}</p></article>)}</div></section>
+              <section className="agent-preview-section"><button type="button" onClick={() => onOpenAgentSection(selectedAgent.id, "detail-workflow")}><span><strong>工作流</strong><small>{selectedAgent.workflow.filter((step) => step.enabled).length} 个启用步骤</small></span><ArrowRight size={15} /></button><div className="preview-step-list">{selectedAgent.workflow.map((step, index) => <article className={step.enabled ? "" : "disabled"} key={step.id}><span>{index + 1}</span><div><b>{step.title}</b><p>{step.description}</p><small>{step.anchor?.fields.length ?? 0} 个输出字段 · {step.routing?.length ?? 0} 条路由</small></div></article>)}</div></section>
+              <section className="agent-preview-section"><button type="button" onClick={() => onOpenAgentSection(selectedAgent.id, "detail-assets")}><span><strong>知识</strong><small>{linkedDocs.length} 份绑定文档</small></span><ArrowRight size={15} /></button><div className="preview-content-list">{linkedDocs.length ? linkedDocs.map((doc) => <article key={doc.id}><b>{doc.title}</b><p>{doc.snippet}</p><small>{doc.category} · {doc.tags.join(" / ")}</small></article>) : <p className="preview-empty-copy">暂未绑定知识文档</p>}</div></section>
+              <section className="agent-preview-section"><button type="button" onClick={() => onOpenAgentSection(selectedAgent.id, "detail-assets")}><span><strong>规则</strong><small>{selectedAgent.rules.filter((rule) => rule.enabled).length} 条启用规则</small></span><ArrowRight size={15} /></button><div className="preview-content-list">{selectedAgent.rules.length ? selectedAgent.rules.map((rule) => <article className={rule.enabled ? "" : "disabled"} key={rule.id}><b>{rule.title}<em>{rule.priority}</em></b><p>{rule.description}</p><small>{rule.enabled ? "已启用" : "未启用"}{rule.detectionSignal ? ` · 识别信号：${rule.detectionSignal}` : ""}</small></article>) : <p className="preview-empty-copy">暂未绑定规则</p>}</div></section>
+            </div>}
+          </aside>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function AgentDetailPage({
   agent,
   docs,
@@ -4841,6 +5105,7 @@ function AgentDetailPage({
   onDetachRule,
   onPromoteRule,
   skills,
+  initialSection,
 }: {
   agent: Agent;
   docs: KnowledgeDoc[];
@@ -4864,6 +5129,7 @@ function AgentDetailPage({
   onDetachRule: (agentId: string, localRuleId: string) => void;
   onPromoteRule: (agentId: string, localRuleId: string) => void;
   skills: Skill[];
+  initialSection: string;
 }) {
   const [feedbackScore, setFeedbackScore] = useState(agent.feedbackScore ?? 5);
   const [feedbackNote, setFeedbackNote] = useState(agent.feedbackNote ?? "");
@@ -4874,6 +5140,9 @@ function AgentDetailPage({
   const [expandedCaseId, setExpandedCaseId] = useState<string | null>(null);
   const [activeDetailSection, setActiveDetailSection] = useState("detail-overview");
   const [detailSlideDirection, setDetailSlideDirection] = useState<"forward" | "backward">("forward");
+  const [playgroundInput, setPlaygroundInput] = useState("");
+  const [playgroundRunning, setPlaygroundRunning] = useState(false);
+  const [playgroundResult, setPlaygroundResult] = useState<null | { output: string; latency: number; trace: string[] }>(null);
   const isTraining = trainingAgentId === agent.id;
 
   useEffect(() => {
@@ -4907,6 +5176,7 @@ function AgentDetailPage({
   ];
   const detailSections = [
     { id: "detail-overview", label: "概览", summary: `${readinessScore} 分预检` },
+    { id: "detail-playground", label: "在线试跑", summary: playgroundResult ? `${playgroundResult.latency}ms` : "即时调试" },
     { id: "detail-prompt", label: "白盒配置单元", summary: `${agent.instructionSegments?.length ?? 0} 段 / ${agent.fewShots?.length ?? 0} 示范` },
     { id: "detail-guardrails", label: "安全边界与案例库", summary: `${agent.guardrails.length} 条边界` },
     { id: "detail-workflow", label: "工作流管理", summary: `${agent.workflow.filter((step) => step.enabled).length} 个步骤` },
@@ -4916,9 +5186,9 @@ function AgentDetailPage({
   ];
 
   useEffect(() => {
-    setActiveDetailSection("detail-overview");
+    setActiveDetailSection(initialSection);
     setDetailSlideDirection("forward");
-  }, [agent.id]);
+  }, [agent.id, initialSection]);
 
   const openDetailSection = (sectionId: string) => {
     const currentIndex = detailSections.findIndex((section) => section.id === activeDetailSection);
@@ -4929,6 +5199,27 @@ function AgentDetailPage({
 
   const paneClass = (sectionId: string, extra = "") =>
     `detail-pane-item detail-pane-${sectionId.replace("detail-", "")} ${activeDetailSection === sectionId ? `active slide-${detailSlideDirection}` : ""} ${extra}`.trim();
+
+  const runPlayground = () => {
+    if (!playgroundInput.trim() || playgroundRunning) return;
+    setPlaygroundRunning(true);
+    setPlaygroundResult(null);
+    window.setTimeout(() => {
+      const enabledWorkflow = agent.workflow.filter((step) => step.enabled);
+      setPlaygroundResult({
+        output: `已完成「${agent.name}」试跑。识别到输入中的关键业务信息，并依据 ${enabledRules} 条启用规则与 ${linkedDocs.length} 份知识文档生成结构化结论。建议对高风险或证据不足项进入人工复核。`,
+        latency: 680 + enabledWorkflow.length * 47,
+        trace: [
+          "输入契约校验通过",
+          ...enabledWorkflow.map((step) => `执行：${step.title}`),
+          `完成 ${linkedDocs.length} 份知识检索与 ${enabledRules} 条规则校验`,
+          "输出锚点校验通过",
+        ],
+      });
+      setPlaygroundRunning(false);
+      onNotify("在线试跑完成，执行证据链已生成");
+    }, 900);
+  };
 
   const [anchorExpanded, setAnchorExpanded] = useState<Set<string>>(new Set());
   const toggleAnchorExpanded = (stepId: string) =>
@@ -5449,8 +5740,52 @@ function AgentDetailPage({
 
         </section>
 
-        <div className={paneClass("detail-prompt", "detail-block-heading span-2")}>
+        <div className={paneClass("detail-playground", "detail-block-heading span-2")}>
           <span>02</span>
+          <div>
+            <strong>在线试跑</strong>
+            <p>使用当前草稿即时调试，查看结构化输出、耗时和完整执行证据链，无需先发布。</p>
+          </div>
+        </div>
+
+        <section className={paneClass("detail-playground", "panel span-2 playground-panel")}>
+          <div className="playground-workbench">
+            <div className="playground-input-pane">
+              <div className="section-title"><PlayCircle size={16} />调试输入</div>
+              <textarea
+                rows={12}
+                value={playgroundInput}
+                onChange={(event) => setPlaygroundInput(event.target.value)}
+                placeholder={`输入一条${agent.type}业务内容，试跑将使用当前未发布配置。`}
+              />
+              <div className="playground-actions">
+                <span>{playgroundInput.length} 字</span>
+                <button className="primary-button" type="button" onClick={runPlayground} disabled={!playgroundInput.trim() || playgroundRunning}>
+                  {playgroundRunning ? <RefreshCw className="spin" size={16} /> : <PlayCircle size={16} />}
+                  {playgroundRunning ? "运行中" : "开始试跑"}
+                </button>
+              </div>
+            </div>
+            <div className="playground-output-pane">
+              <div className="section-title"><Activity size={16} />运行结果</div>
+              {!playgroundResult && !playgroundRunning && <div className="playground-empty">提交调试输入后，这里会显示 Agent 输出与可追溯执行链。</div>}
+              {playgroundRunning && <div className="playground-empty"><RefreshCw className="spin" size={20} />正在编译当前配置并执行工作流…</div>}
+              {playgroundResult && (
+                <>
+                  <div className="playground-result-meta"><span className="pill published">成功</span><strong>{playgroundResult.latency}ms</strong><span>{agent.version} · 当前草稿</span></div>
+                  <div className="playground-output-text">{playgroundResult.output}</div>
+                  <div className="playground-trace">
+                    <strong>执行证据链</strong>
+                    {playgroundResult.trace.map((item, index) => <div key={`${item}-${index}`}><span>{index + 1}</span><p>{item}</p></div>)}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+
+        <div className={paneClass("detail-prompt", "detail-block-heading span-2")}>
+          <span>03</span>
           <div>
             <strong>白盒配置单元</strong>
             <p>Agent 的"大脑"以具名段落呈现，可逐段查看和编辑，训练系统也对这些单元提 diff 建议。</p>
@@ -6759,6 +7094,23 @@ function AgentDetailPage({
               <Rocket size={16} />
               发布到节点
             </button>
+          </div>
+        </section>
+
+        <section className={paneClass("detail-release", "panel span-2 mcp-install-panel")}>
+          <div className="section-title"><Link2 size={16} />MCP 接入</div>
+          <p className="section-hint">将已发布 Agent 安装到支持 MCP 的客户端，在对话中直接调用当前业务能力。</p>
+          <div className="mcp-install-row">
+            <code>{`npx mcp-remote https://api.drip-connect.ai/mcp/agents/${agent.id}`}</code>
+            <button className="secondary-button" type="button" onClick={() => {
+              void navigator.clipboard?.writeText(`npx mcp-remote https://api.drip-connect.ai/mcp/agents/${agent.id}`);
+              onNotify("MCP 安装命令已复制");
+            }}><Copy size={15} />复制命令</button>
+          </div>
+          <div className="mcp-capabilities">
+            <span><CheckCircle2 size={14} />结构化调用</span>
+            <span><CheckCircle2 size={14} />执行 Trace</span>
+            <span><CheckCircle2 size={14} />API Key 鉴权</span>
           </div>
         </section>
 

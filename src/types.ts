@@ -1,5 +1,5 @@
 export type AgentStatus = "draft" | "trained" | "published";
-export type ViewName = "matrix" | "matrix-b" | "agents" | "knowledge" | "rules" | "evaluation" | "api" | "detail" | "skills";
+export type ViewName = "matrix" | "matrix-b" | "agents" | "agent-chat" | "knowledge" | "rules" | "evaluation" | "api" | "detail" | "skills";
 
 export interface FlowItem {
   id: string;
@@ -107,6 +107,27 @@ export interface SkillStep {
   anchor?: OutputAnchor;
 }
 
+export type SkillToolType = "builtin" | "formula" | "cli" | "mcp" | "http";
+
+export interface SkillTool {
+  id: string;
+  name: string;
+  type: SkillToolType;
+  source: "builtin" | "skill_tool" | "cli" | "mcp" | "http";
+  description: string;
+  inputSchema: string;
+  outputSchema: string;
+  invokeConfig: string;
+  timeoutMs: number;
+  requiresApproval: boolean;
+  enabled: boolean;
+  required?: boolean;
+  reason?: string;
+  usedInStep?: string;
+  riskLevel?: "low" | "medium" | "high";
+  inputMapping?: string;
+}
+
 export interface Skill {
   id: string;
   name: string;
@@ -116,6 +137,14 @@ export interface Skill {
   steps: SkillStep[];
   linkedAgentCount: number;
   updatedAt: string;
+  suitableFor?: string;
+  notSuitableFor?: string;
+  inputRequirements?: string[];
+  outputRequirements?: string[];
+  riskWarnings?: string[];
+  requiresApproval?: boolean;
+  tools?: SkillTool[];
+  testCases?: Array<{ input: string; expected: string }>;
 }
 
 export interface TimelineItem {
