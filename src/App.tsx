@@ -4964,6 +4964,7 @@ function AgentChatPage({
     { id: "single-session-2", title: "工单分诊边界测试", mode: "single", agentId: agents[1]?.id ?? agents[0]?.id, updatedAt: "2 天前", messages: [{ id: "single-history", role: "assistant", content: "该 Session 保留了工单分诊 Agent 的测试上下文。" }] },
   ]);
   const [activeSessionId, setActiveSessionId] = useState("host-session-1");
+  const [sessionPickerOpen, setSessionPickerOpen] = useState(false);
   const [hostRun, setHostRun] = useState<Array<{ agent: Agent; status: "waiting" | "running" | "done"; detail: string }>>([]);
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? sessions[0];
   const selectedAgent = agents.find((agent) => agent.id === selectedAgentId) ?? agents[0];
@@ -4981,19 +4982,22 @@ function AgentChatPage({
     }
     setHostRun([]);
   };
-  const createSession = () => {
+  const createSession = (agentId?: string) => {
+    const sessionAgent = agents.find((agent) => agent.id === agentId) ?? selectedAgent;
     const id = `${mode}-session-${Date.now()}`;
     const session: ChatSession = {
       id,
       mode,
-      agentId: mode === "single" ? selectedAgentId : undefined,
-      title: mode === "host" ? "新建 Host 任务" : `测试 ${selectedAgent?.name ?? "Agent"}`,
+      agentId: mode === "single" ? sessionAgent?.id : undefined,
+      title: mode === "host" ? "新建 Host 任务" : `测试 ${sessionAgent?.name ?? "Agent"}`,
       updatedAt: "刚刚",
       messages: [{ id: `welcome-${id}`, role: "assistant", content: mode === "host" ? "新的 Host Session 已创建，请描述需要协同处理的任务。" : "新的单 Agent 测试 Session 已创建，可以开始测试当前配置。" }],
     };
     setSessions((items) => [session, ...items]);
     setActiveSessionId(id);
+    if (sessionAgent && mode === "single") setSelectedAgentId(sessionAgent.id);
     setHostRun([]);
+    setSessionPickerOpen(false);
   };
 
   const sendMessage = () => {
@@ -5040,7 +5044,7 @@ function AgentChatPage({
 
       <div className={`chat-workspace ${mode}`}>
         <aside className="chat-session-panel">
-          <button className="new-session-button" type="button" onClick={createSession}><Plus size={16} />新建 Session</button>
+          <button className="new-session-button" type="button" onClick={() => mode === "single" ? setSessionPickerOpen(true) : createSession()}><Plus size={16} />新建 Session</button>
           <div className="session-list-label">最近会话</div>
           <div className="session-list">{visibleSessions.map((session) => <button type="button" className={`session-item ${activeSessionId === session.id ? "active" : ""}`} key={session.id} onClick={() => { setActiveSessionId(session.id); if (session.agentId) setSelectedAgentId(session.agentId); setHostRun([]); }}><MessageSquare size={15} /><span><strong>{session.title}</strong><small>{session.messages.length} 条消息 · {session.updatedAt}</small></span></button>)}</div>
         </aside>
@@ -5048,7 +5052,6 @@ function AgentChatPage({
           <div className="chat-conversation-head">
             <div className="chat-avatar">{mode === "host" ? "H" : "A"}</div>
             <div><strong>{mode === "host" ? "Host Agent" : selectedAgent?.name}</strong><small>{mode === "host" ? "自动理解任务、路由并编排多个 Agent" : "使用当前草稿配置进行单 Agent 测试"}</small></div>
-            {mode === "single" && <select value={selectedAgentId} onChange={(event) => { const agentId = event.target.value; setSelectedAgentId(agentId); setSessions((items) => items.map((session) => session.id === activeSessionId ? { ...session, agentId } : session)); }}>{agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select>}
           </div>
           <div className="chat-message-list">
             {messages.map((message) => <div className={`chat-message ${message.role}`} key={message.id}><span>{message.role === "user" ? "你" : mode === "host" ? "H" : "A"}</span><p>{message.content}</p></div>)}
@@ -5078,7 +5081,58 @@ function AgentChatPage({
           </aside>
         )}
       </div>
+      {sessionPickerOpen && <SingleAgentSessionPicker agents={agents} onClose={() => setSessionPickerOpen(false)} onSelect={(agentId) => createSession(agentId)} onViewAgent={(agentId) => { setSessionPickerOpen(false); onOpenAgentSection(agentId, "detail-overview"); }} />}
     </section>
+  );
+}
+
+function SingleAgentSessionPicker({ agents, onClose, onSelect, onViewAgent }: { agents: Agent[]; onClose: () => void; onSelect: (agentId: string) => void; onViewAgent: (agentId: string) => void }) {
+  const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | AgentStatus>("all");
+  const agentsByCell = useMemo(() => {
+    const grouped: Record<string, Agent[]> = {};
+    agents.forEach((agent) => { if (agent.matrixCellKey) (grouped[agent.matrixCellKey] ??= []).push(agent); });
+    return grouped;
+  }, [agents]);
+  const statusRank: Record<AgentStatus, number> = { published: 3, trained: 2, draft: 1 };
+  const selectedAgents = (selectedCellKey ? agentsByCell[selectedCellKey] ?? [] : [])
+    .filter((agent) => statusFilter === "all" || agent.status === statusFilter)
+    .filter((agent) => !query.trim() || `${agent.name}${agent.type}${agent.version}`.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => statusRank[b.status] - statusRank[a.status] || b.score - a.score);
+  const selectedParts = selectedCellKey?.split(":") ?? [];
+  const selectedWork = workFlows.find((item) => item.id === selectedParts[0]);
+  const selectedFlow = functionalFlows.find((item) => item.id === selectedParts[1]);
+  return (
+    <div className="single-agent-picker-backdrop" role="dialog" aria-modal="true" aria-label="从矩阵选择测试 Agent">
+      <div className={`single-agent-picker-shell ${selectedCellKey ? "with-agent-drawer" : ""}`}>
+        <header><div><div className="eyebrow">WORK FLOW × STAGE</div><h2>选择要测试的 Agent</h2><p>先选择矩阵节点，再从节点内确认具体 Agent 和版本。</p></div><button className="icon-button" type="button" onClick={onClose}><X size={18} /></button></header>
+        <div className="single-agent-picker-body">
+          <div className="single-agent-picker-matrix">
+            <div className="picker-matrix-corner"><span>Stage</span><b>Work Flow</b></div>
+            {functionalFlows.map((flow) => <div className="picker-matrix-header" key={flow.id}>{flow.label}</div>)}
+            {workFlows.map((work) => <div className="picker-matrix-row" key={work.id}><div className="picker-matrix-side">{work.label}</div>{functionalFlows.map((flow) => {
+              const key = cellKey(work.id, flow.id);
+              const cellAgents = agentsByCell[key] ?? [];
+              const published = cellAgents.filter((agent) => agent.status === "published").length;
+              const trained = cellAgents.filter((agent) => agent.status === "trained").length;
+              const recommended = [...cellAgents].sort((a, b) => statusRank[b.status] - statusRank[a.status] || b.score - a.score)[0];
+              return <div className={`picker-matrix-cell ${cellAgents.length ? "populated" : ""} ${selectedCellKey === key ? "selected" : ""}`} key={flow.id}>{cellAgents.length ? <button className="picker-node-button" type="button" onClick={() => { setSelectedCellKey(key); setQuery(""); setStatusFilter("all"); }}><div><Bot size={15} /><strong>{cellAgents.length} 个 Agent</strong></div><span>已发布 {published} · 已训练 {trained}</span><small>推荐：{recommended.name}</small></button> : <span className="picker-empty">—</span>}</div>;
+            })}</div>)}
+          </div>
+          {selectedCellKey && <aside className="picker-agent-drawer">
+            <div className="picker-drawer-head"><div><div className="eyebrow">NODE AGENTS</div><h3>{selectedWork?.label}</h3><p>{selectedFlow?.label} · {(agentsByCell[selectedCellKey] ?? []).length} Agents</p></div><button className="icon-button" type="button" onClick={() => setSelectedCellKey(null)}><X size={16} /></button></div>
+            <div className="picker-agent-filters"><label><Search size={14} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索 Agent、类型或版本" /></label><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as "all" | AgentStatus)}><option value="all">全部状态</option><option value="published">已发布</option><option value="trained">已训练</option><option value="draft">草稿</option></select></div>
+            <div className="picker-agent-list">{selectedAgents.map((agent, index) => {
+              const passed = agent.testCases.filter((item) => item.status === "通过").length;
+              const passRate = agent.testCases.length ? Math.round((passed / agent.testCases.length) * 100) : 0;
+              return <article className="picker-agent-card" key={agent.id}><div className="picker-agent-card-title"><div><strong>{agent.name}</strong>{index === 0 && !query && statusFilter === "all" && <span className="recommended-badge"><Star size={11} />推荐测试</span>}</div><span className={`pill ${agent.status === "published" ? "published" : agent.status === "trained" ? "training" : "planned"}`}>{statusCopy[agent.status]}</span></div><p>{agent.purpose}</p><div className="picker-agent-metrics"><span><b>{agent.version}</b>版本</span><span><b>{agent.score}</b>质量分</span><span><b>{passRate}%</b>评估通过</span><span><b>{agent.workflow.filter((step) => step.enabled).length}</b>工作流步骤</span></div><div className="picker-agent-actions"><button className="ghost-button" type="button" onClick={() => onViewAgent(agent.id)}>查看详情</button><button className="primary-button" type="button" onClick={() => onSelect(agent.id)}>选择并创建 Session</button></div></article>;
+            })}{!selectedAgents.length && <div className="picker-agent-empty">没有符合筛选条件的 Agent</div>}</div>
+          </aside>}
+        </div>
+        <footer><span>推荐规则：已发布优先，其次按质量分排序；推荐结果不会自动替你选择。</span><button className="ghost-button" type="button" onClick={onClose}>取消</button></footer>
+      </div>
+    </div>
   );
 }
 
