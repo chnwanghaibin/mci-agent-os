@@ -526,7 +526,7 @@ const shallowPlacements = [
   ["compliance-watch", "合规观察 Agent", "合规监测", "compliance", "primary-issue", "published"],
   ["settlement-reconcile", "结算差异解释 Agent", "结算解释", "system", "settlement", "published"],
   ["matching-helper", "Matching 异常定位 Agent", "匹配定位", "fund", "matching", "trained"],
-  ["cdr-creator", "CDR 创建助手 Agent", "数据创建", "origination", "cdr-creation", "draft"],
+  ["cdr-creator", "QR Code x CDR Creation", "二维码与 CDR 创建", "qr-code", "cdr-creation", "draft"],
   ["secondary-risk", "二级交易风险 Agent", "交易风险", "compliance", "secondary-trading", "published"],
   ["issue-packager", "发行材料组装 Agent", "材料组装", "disclosure", "pcf-reporting", "trained"],
   ["fund-ledger", "资金账本解释 Agent", "账本解释", "fund", "ledger", "draft"],

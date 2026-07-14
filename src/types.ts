@@ -207,6 +207,40 @@ export interface TrainingReport {
   meta: Array<{ label: string; value: string }>;
 }
 
+export interface AgentCardSchemaProperty {
+  type: string;
+  description: string;
+  format?: string;
+  enum?: string[];
+  items?: { type: string };
+}
+
+export interface AgentCardJsonSchema {
+  type: "object";
+  required: string[];
+  properties: Record<string, AgentCardSchemaProperty>;
+}
+
+export interface AgentCardContract {
+  schemaVersion: "1.0";
+  agentId: string;
+  name: string;
+  status: "draft";
+  version: number;
+  summary: string;
+  capabilities: string[];
+  invocation: { name: string; description: string };
+  inputSchema: AgentCardJsonSchema;
+  knowledgeBases: Array<{ id: string; name: string; purpose: string }>;
+  outputSchema: AgentCardJsonSchema;
+}
+
+export interface AgentCardDraft {
+  taskDescription: string;
+  contract: AgentCardContract;
+  updatedAt: string;
+}
+
 // ── Whitebox trainable units ──────────────────────────────────────────────────
 
 export interface InstructionSegment {
@@ -305,6 +339,7 @@ export interface Agent {
   rubric?: RubricCriterion[];
   judgePhase?: "human" | "parallel" | "auto";
   recentLessons?: TrainingLessonSummary[];
+  agentCard?: AgentCardDraft;
 }
 
 export interface AppState {

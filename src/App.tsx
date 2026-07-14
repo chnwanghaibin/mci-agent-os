@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { cellKey, defaultState, functionalFlows, skills as defaultSkills, workFlows } from "./data";
+import { AgentCardPanel } from "./agent-card/agent-card-panel";
 import type { Agent, AgentStatus, AnchorField, ApiKeyRecord, AppState, ConstraintRule, EvalRun, FailureCluster, FewShotExample, InstructionSegment, KnowledgeDoc, Proposal, ProposalStatus, RoutingRule, RubricCriterion, RuleItem, RuleLibraryItem, Skill, SkillTool, TestCase, ViewName } from "./types";
 
 const STORAGE_KEY = "dgt-agent-platform-demo";
@@ -5229,7 +5230,7 @@ function AgentDetailPage({
     { label: "结构化输出", value: outputSchema.join(" / ") },
   ];
   const detailSections = [
-    { id: "detail-overview", label: "概览", summary: `${readinessScore} 分预检` },
+    { id: "detail-overview", label: "概览", summary: `${readinessScore} 分预检 · Agent Card` },
     { id: "detail-playground", label: "在线试跑", summary: playgroundResult ? `${playgroundResult.latency}ms` : "即时调试" },
     { id: "detail-prompt", label: "白盒配置单元", summary: `${agent.instructionSegments?.length ?? 0} 段 / ${agent.fewShots?.length ?? 0} 示范` },
     { id: "detail-guardrails", label: "安全边界与案例库", summary: `${agent.guardrails.length} 条边界` },
@@ -5793,6 +5794,16 @@ function AgentDetailPage({
           </div>
 
         </section>
+
+        <div className={paneClass("detail-overview", "span-2")}>
+          <AgentCardPanel
+            key={agent.id}
+            agent={agent}
+            draft={agent.agentCard}
+            onSave={(agentCard) => onUpdateAgent(agent.id, (item) => ({ ...item, agentCard }))}
+            onNotify={onNotify}
+          />
+        </div>
 
         <div className={paneClass("detail-playground", "detail-block-heading span-2")}>
           <span>02</span>
